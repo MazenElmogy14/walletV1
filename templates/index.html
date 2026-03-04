@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>محفظتي المالية - الإدارة الذكية</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.rtl.min.css">
+    <style>
+        body { background-color: #f4f7f6; font-family: 'Segoe UI', Tahoma, sans-serif; }
+        .nav-tabs { border-bottom: none; gap: 8px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 5px; }
+        .nav-link { 
+            color: #495057; font-weight: 600; border-radius: 12px !important; 
+            border: 1px solid #dee2e6 !important; background: #fff; transition: 0.3s;
+            white-space: nowrap;
+        }
+        .nav-link.active { 
+            background-color: #0d6efd !important; color: white !important; 
+            border-color: #0d6efd !important; box-shadow: 0 4px 12px rgba(13, 110, 253, 0.2);
+        }
+        .card-main { border-radius: 20px; border: none; box-shadow: 0 10px 30px rgba(0,0,0,0.05); background: white; }
+        .bank-summary-card { border-radius: 15px; background: white; transition: 0.3s; border: 1px solid #eee; height: 100%; }
+        .bank-summary-card:hover { transform: translateY(-5px); box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        .action-btn { width: 35px; height: 35px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; font-size: 0.9rem; transition: 0.2s; border: 1px solid; }
+        .action-btn:hover { transform: scale(1.1); }
+        .note-log-box { background: #f8f9fa; border-right: 4px solid #0dcaf0; padding: 12px; border-radius: 10px; font-size: 0.85rem; max-height: 180px; overflow-y: auto; white-space: pre-line; text-align: right; font-family: monospace; }
+        .badge-custom { padding: 8px 15px; border-radius: 10px; font-weight: 600; display: inline-block; }
+        /* إضافات لتنسيق الـ Info الجديد */
+        .info-label { font-weight: bold; color: #6c757d; font-size: 0.85rem; }
+        .info-value { font-weight: bold; color: #212529; font-size: 0.95rem; }
+    </style>
+</head>
+<body class="container py-4">
+
+    <div class="d-flex justify-content-between align-items-center mb-4 bg-white p-3 rounded-4 shadow-sm">
+        <h4 class="mb-0 fw-bold text-primary">👋 أهلاً، {{ name }}</h4>
+        <a href="{{ url_for('logout') }}" class="btn btn-outline-danger btn-sm rounded-pill px-4 fw-bold">تسجيل خروج</a>
+    </div>
+
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        {% for message in messages %}
+          <div class="alert alert-info alert-dismissible fade show rounded-3" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <div class="d-flex align-items-center mb-4">
+        <ul class="nav nav-tabs px-2 flex-grow-1">
+            <li class="nav-item">
+                <a class="nav-link {% if selected_card == 'all' %}active{% endif %}" href="{{ url_for('index', card='all') }}">📊 الإجمالي</a>
+            </li>
+            {% for card in card_list %}
+            <li class="nav-item">
+                <a class="nav-link {% if card == selected_card %}active{% endif %}" href="{{ url_for('index', card=card) }}">{{ card }}</a>
+            </li>
+            {% endfor %}
+        </ul>
+        <button class="btn btn-success ms-2 shadow-sm rounded-3 fw-bold" data-bs-toggle="modal" data-bs-target="#addBankModal" style="min-width: 45px; height: 45px;">+</button>
+    </div>
+
+    {% if selected_card != 'all' and selected_card %}
+    <div class="card p-4 border-0 shadow-sm mb-4 rounded-4">
+        <h6 class="fw-bold mb-3 text-secondary">➕ إضافة عملية لـ {{ selected_card }}</h6>
+        <form action="{{ url_for('add') }}" method="POST" class="row g-3 align-items-end">
+            <input type="hidden" name="card_select" value="{{ selected_card }}">
+            <div class="col-md-2">
+                <label class="small fw-bold">التاريخ</label>
+                <input type="date" name="date_added" class="form-control" value="{{ today_date }}">
+            </div>
+            <div class="col-md-3">
+                <label class="small fw-bold">البيان</label>
+                <input type="text" name="title" class="form-control" placeholder="شراء موبايل" required>
+            </div>
+            <div class="col-md-2">
+                <label class="small fw-bold">المبلغ</label>
+                <input type="number" step="any" name="amount" class="form-control" required>
+            </div>
+            <div class="col-md-2">
+                <label class="small fw-bold">النوع</label>
+                <select name="debt_type" class="form-select" onchange="toggleMonths(this.value)">
+                    <option value="دفع عادي">كاش</option>
+                    <option value="قسط">قسط</option>
+                </select>
+            </div>
+            <div class="col-md-1" id="monthsDiv" style="display:none;">
+                <label class="small fw-bold">شهور</label>
+                <input type="number" name="months" class="form-control" value="1" min="1">
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-primary w-100 rounded-3 fw-bold">حفظ</button>
+            </div>
+        </form>
+    </div>
+    {% endif %}
+
+    <div class="card card-main p-4 shadow-sm">
+        {% if selected_card == 'all' %}
+            <div class="row g-4">
+                {% set processed_banks = [] %}
+                {% for d in debts_all %}
+                    {% if d.card_name not in processed_banks %}
+                        {% set _ = processed_banks.append(d.card_name) %}
+                        <div class="col-md-6 col-lg-4">
+                            <div class="bank-summary-card p-4 border-start border-primary border-5 shadow-sm">
+                                <h6 class="fw-bold text-primary mb-3">🏦 {{ d.card_name }}</h6>
+                                {% set bank_total = namespace(monthly=0, full=0) %}
+                                {% for item in debts_all if item.card_name == d.card_name %}
+                                    {% set bank_total.full = bank_total.full + item.amount %}
+                                    {% if item.debt_type == 'قسط' %}
+                                        {% set inst = (item.original_amount / item.months) if item.months > 0 else 0 %}
+                                        {% set bank_total.monthly = bank_total.monthly + max(inst - item.paid_this_month, 0) %}
+                                    {% else %}
+                                        {% set bank_total.monthly = bank_total.monthly + max(item.amount - item.paid_this_month, 0) %}
+                                    {% endif %}
+                                {% endfor %}
+                                <div class="d-flex justify-content-between mb-2 small">
+                                    <span>المطلوب حالياً:</span>
+                                    <span class="text-danger fw-bold">{{ "{:,.2f}".format(bank_total.monthly) }} ج.م</span>
+                                </div>
+                                <div class="d-flex justify-content-between small">
+                                    <span>إجمالي المتبقي:</span>
+                                    <span class="fw-bold">{{ "{:,.2f}".format(bank_total.full) }} ج.م</span>
+                                </div>
+                                <div class="mt-3 text-center">
+                                    <a href="{{ url_for('index', card=d.card_name) }}" class="btn btn-sm btn-primary rounded-pill px-4">تفاصيل</a>
+                                </div>
+                            </div>
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3">
+                <h5 class="fw-bold mb-0">🏦 {{ selected_card }}</h5>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-primary btn-sm rounded-pill px-3 fw-bold" data-bs-toggle="modal" data-bs-target="#payFullCardModal">💳 سداد سريع</button>
+                    <a href="{{ url_for('delete_card', card_name=selected_card) }}" class="btn btn-outline-danger btn-sm rounded-pill px-3" onclick="return confirm('حذف البنك؟')">حذف البنك</a>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>العملية</th>
+                            <th>المبلغ الكلي</th>
+                            <th>المطلوب سداده</th>
+                            <th class="text-center">إجراءات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for d in debts %}
+                        {% if d.debt_type == 'قسط' %}
+                            {% set monthly_target = (d.original_amount / d.months) if d.months > 0 else d.amount %}
+                            {% set rem_display = max(monthly_target - d.paid_this_month, 0) %}
+                        {% else %}
+                            {% set rem_display = max(d.amount - d.paid_this_month, 0) %}
+                        {% endif %}
+                        
+                        <tr>
+                            <td>
+                                <strong>{{ d.title }}</strong><br>
+                                <span class="badge {% if d.debt_type == 'قسط' %}bg-info text-dark{% else %}bg-secondary{% endif %} py-1">
+                                    {{ d.debt_type }}
+                                </span>
+                            </td>
+                            <td class="fw-bold">{{ "{:,.2f}".format(d.amount) }}</td>
+                            <td class="text-danger fw-bold">
+                                {% if d.debt_type == 'قسط' %}<small class="text-muted">قسط:</small>{% endif %}
+                                {{ "{:,.2f}".format(rem_display) }}
+                            </td>
+                            <td class="text-center">
+                                <button class="btn btn-success btn-sm px-3 rounded-pill fw-bold" data-bs-toggle="modal" data-bs-target="#pay{{ d.id }}">سداد</button>
+                                
+                                <a href="{{ url_for('edit', id=d.id) }}" class="btn btn-outline-warning action-btn ms-1" title="تعديل">✏️</a>
+                                
+                                <a href="{{ url_for('delete', id=d.id) }}" class="btn btn-outline-danger action-btn ms-1" onclick="return confirm('حذف العملية نهائياً؟')">🗑️</a>
+                                
+                                <button class="btn btn-outline-info action-btn ms-1" data-bs-toggle="modal" data-bs-target="#info{{ d.id }}">ℹ️</button>
+                            </td>
+                        </tr>
+
+                        <div class="modal fade" id="pay{{ d.id }}" tabindex="-1">
+                            <div class="modal-dialog modal-dialog-centered modal-sm">
+                                <div class="modal-content rounded-4 border-0 shadow">
+                                    <div class="modal-body p-4 text-center">
+                                        <h6 class="mb-3 fw-bold">سداد لـ {{ d.title }}</h6>
+                                        <form action="{{ url_for('pay_debt', id=d.id) }}" method="POST">
+                                            <input type="number" step="any" name="paid_amount" class="form-control text-center mb-3 fw-bold" value="{{ "{:.2f}".format(rem_display) }}">
+                                            <button type="submit" class="btn btn-success w-100 rounded-pill fw-bold">تأكيد السداد</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="modal fade" id="info{{ d.id }}" tabindex="-1">
+                            <div class="modal-dialog modal-dialog-centered">
+                                <div class="modal-content rounded-4 border-0 shadow-lg">
+                                    <div class="modal-header bg-primary text-white border-0">
+                                        <h6 class="fw-bold mb-0">📊 تفاصيل {{ d.title }}</h6>
+                                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                    </div>
+                                    <div class="modal-body p-4 text-end">
+                                        <div class="row g-3">
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">المبلغ المتبقي الكلي:</div>
+                                                <div class="info-value text-danger">{{ "{:,.2f}".format(d.amount) }} ج.م</div>
+                                            </div>
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">تم سداده هذا الشهر:</div>
+                                                <div class="info-value text-success">{{ "{:,.2f}".format(d.paid_this_month) }} ج.م</div>
+                                            </div>
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">نوع العملية:</div>
+                                                <div class="info-value">{{ d.debt_type }}</div>
+                                            </div>
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">تاريخ الإضافة:</div>
+                                                <div class="info-value small">{{ d.date_added }}</div>
+                                            </div>
+                                            
+                                            {% if d.debt_type == 'قسط' %}
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">إجمالي القسط عند البداية:</div>
+                                                <div class="info-value">{{ "{:,.2f}".format(d.original_amount) }} ج.م</div>
+                                            </div>
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">القسط الشهري:</div>
+                                                <div class="info-value text-primary">{{ "{:,.2f}".format(d.original_amount / d.months) }} ج.م</div>
+                                            </div>
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">عدد الشهور الكلي:</div>
+                                                <div class="info-value">{{ d.months }} شهر</div>
+                                            </div>
+                                            <div class="col-6 border-bottom pb-2">
+                                                <div class="info-label">الشهور المتبقية (تقريباً):</div>
+                                                <div class="info-value">
+                                                    {% set monthly_inst = d.original_amount / d.months %}
+                                                    {{ (d.amount / monthly_inst)|round(0, 'ceil')|int if monthly_inst > 0 else 0 }} شهر
+                                                </div>
+                                            </div>
+                                            {% endif %}
+                                        </div>
+
+                                        <hr>
+                                        <label class="fw-bold small mb-2"><i class="text-info">📜 سجل الحركات:</i></label>
+                                        <div class="note-log-box">{{ d.payment_note or "لا يوجد سجل." }}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </div>
+
+    <div class="modal fade" id="addBankModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content rounded-4 border-0 shadow">
+                <div class="modal-body p-4">
+                    <form action="/add_card" method="POST">
+                        <input type="text" name="new_card_name" class="form-control mb-3" placeholder="اسم البنك" required>
+                        <button type="submit" class="btn btn-primary w-100 rounded-pill fw-bold">إضافة</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        function toggleMonths(val) {
+            document.getElementById('monthsDiv').style.display = (val === 'قسط' ? 'block' : 'none');
+        }
+    </script>
+</body>
+</html>
